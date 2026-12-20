@@ -18,7 +18,10 @@ main { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
   flex-direction: column;
   gap: 12px;
 }
-.card.row { flex-direction: row; align-items: center; justify-content: space-between; }
+/* Anything hidden stays hidden, whatever display its own rule gives it */
+[hidden] { display: none !important; }
+
+.card.row { flex-direction: row; }
 h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .note { margin: -4px 4px 0; color: var(--dim); font-size: 12px; }
 :root[disabled-colors] .card:first-child { opacity: .5; }
@@ -68,7 +71,6 @@ h2 { margin: 0; font-size: 14px; font-weight: 600; }
 
 /* Custom colour sliders */
 .custom { display: flex; flex-direction: column; gap: 6px; }
-.custom[hidden] { display: none; }
 .custom label { color: var(--dim); font-size: 12px; }
 .slider { width: 100%; margin: 0 0 6px; appearance: none; background: none; height: 22px; }
 .slider::-moz-range-track {
@@ -99,7 +101,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .row { display: flex; align-items: center; justify-content: space-between; }
 .row h2 label { cursor: pointer; }
 .gradient-controls { display: flex; flex-direction: column; gap: 6px; }
-.gradient-controls[hidden] { display: none; }
 .small { color: var(--dim); font-size: 12px; }
 .grad-preview { height: 44px; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 4px; }
 .segmented.two { grid-template-columns: repeat(2, 1fr); margin-bottom: 4px; }
@@ -118,14 +119,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .pad button[aria-checked="true"]::after { background: var(--accent-text); opacity: 1; }
 .pad button:disabled { cursor: default; background: transparent; }
 .pad button:disabled::after { opacity: .2; }
-.card[hidden] { display: none; }
-.chrome-note { margin: 0; }
-.chrome-note[hidden] { display: none; }
+.custom-note { margin: 0; }
 .switch:disabled { opacity: .45; cursor: default; }
 
 /* Custom colour picker */
 .picker { display: flex; flex-direction: column; gap: 10px; }
-.picker[hidden] { display: none; }
 .sq {
   position: relative; height: 150px; border-radius: 10px; overflow: hidden;
   cursor: crosshair; touch-action: none; background: var(--sq-hue, #f00);

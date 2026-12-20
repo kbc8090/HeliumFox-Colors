@@ -36,6 +36,9 @@ const DEFAULT_SETTINGS = {
   gradPos: "top-left", // where the first colour sits (a 3x3 position)
 };
 
+// The system's light or dark setting (Device mode)
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
 // Gradient positions: CSS position for radial, and the side the first colour
 // sits on for linear (the gradient runs away from it)
 const GRAD_POSITIONS = {
@@ -72,16 +75,12 @@ function toSrgbByte(v) {
   const e = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
   return Math.round(e * 255);
 }
-function oklch(L, C, h, alpha) {
+function oklch(L, C, h) {
   let rgb = oklchToRgb(L, C, h);
   for (let c = C; !inGamut(rgb) && c > 0; c -= 0.002) {
     rgb = oklchToRgb(L, c, h);
   }
-  const [r, g, b] = rgb.map(toSrgbByte);
-  if (alpha !== undefined && alpha < 1) {
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  return "#" + [r, g, b].map(n => n.toString(16).padStart(2, "0")).join("");
+  return rgbToHex(rgb.map(toSrgbByte));
 }
 
 // Chrome mode: your userContent.css widens this probe element on extension
@@ -97,7 +96,26 @@ function chromeModeOn() {
   }
   return getComputedStyle(probe).width === "2px";
 }
-const STYLE_NAMES = { helium: "HeliumFox Colors", chrome: "ChromeFox Colors" };
+// "chrome" while chrome mode is on, otherwise "helium"
+function currentStyle() {
+  return chromeModeOn() ? "chrome" : "helium";
+}
+
+// Your saved settings, with defaults for anything not saved yet
+async function readSettings() {
+  return { ...DEFAULT_SETTINGS, ...(await browser.storage.local.get()) };
+}
+
+// Light or dark: a custom colour decides by itself, otherwise the mode does
+function isDarkColor(hex) {
+  return luminance(hex) < 0.18;
+}
+function isDarkFor(settings) {
+  if (settings.customColor && isHex(settings.customHex)) return isDarkColor(settings.customHex.toLowerCase());
+  if (settings.mode === "dark") return true;
+  if (settings.mode === "light") return false;
+  return darkQuery.matches;
+}
 
 // The hue and strength a set of settings stands for
 function hueOf(settings) {
@@ -138,7 +156,6 @@ function paletteSpec(dark, style) {
         separator:    c(0.46,  0.030),
         hover:        "rgba(255, 255, 255, 0.08)",
         active:       "rgba(255, 255, 255, 0.14)",
-        dark: true,
       };
     }
     return {
@@ -161,7 +178,6 @@ function paletteSpec(dark, style) {
       separator:    c(0.80,  0.020),
       hover:        "rgba(0, 0, 0, 0.06)",
       active:       "rgba(0, 0, 0, 0.11)",
-      dark: false,
     };
   }
   if (dark) {
@@ -185,7 +201,6 @@ function paletteSpec(dark, style) {
       separator:    c(0.42,  0.045),
       hover:        "rgba(255, 255, 255, 0.10)",
       active:       "rgba(255, 255, 255, 0.17)",
-      dark: true,
     };
   }
   return {
@@ -208,15 +223,11 @@ function paletteSpec(dark, style) {
     separator:    c(0.78,  0.030),
     hover:        "rgba(0, 0, 0, 0.07)",
     active:       "rgba(0, 0, 0, 0.13)",
-    dark: false,
   };
 }
 
-// ── Vibrancy ──
-// The most colourful point of a hue (the lightness where sRGB allows the
-// most chroma). At full vibrancy the tab bar lands exactly on it: for hue 29
-// that's #FF0000.
-const cuspCache = new Map();
+// ── Colour helpers ──
+// The most colour sRGB allows at one lightness and hue
 function maxChroma(L, h) {
   let lo = 0, hi = 0.4;
   for (let i = 0; i < 24; i++) {
@@ -225,29 +236,27 @@ function maxChroma(L, h) {
   }
   return lo;
 }
-function cusp(h) {
-  const key = Math.round(h * 10);
-  if (!cuspCache.has(key)) {
-    let best = [0.6, 0];
-    for (let L = 0.3; L <= 0.97; L += 0.004) {
-      const c = maxChroma(L, h);
-      if (c > best[1]) best = [L, c];
-    }
-    cuspCache.set(key, best);
-  }
-  return cuspCache.get(key);
-}
 const lerp = (a, b, t) => a + (b - a) * t;
 function rgbOf(hex) {
   return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 }
+// Red, green and blue bytes (0-255) to "#rrggbb"
+function rgbToHex(bytes) {
+  return "#" + bytes.map(n => n.toString(16).padStart(2, "0")).join("");
+}
 function mixHex(a, b, t) {
   const x = rgbOf(a), y = rgbOf(b);
-  return "#" + x.map((v, i) => Math.round(lerp(v, y[i], t)).toString(16).padStart(2, "0")).join("");
+  return rgbToHex(x.map((v, i) => Math.round(lerp(v, y[i], t))));
+}
+// A hex colour's red, green and blue as linear light (0-1)
+function linearRgb(hex) {
+  return rgbOf(hex).map(v => {
+    v /= 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
 }
 function luminance(hex) {
-  const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-  const [r, g, b] = rgbOf(hex).map(f);
+  const [r, g, b] = linearRgb(hex);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 function contrast(a, b) {
@@ -255,68 +264,16 @@ function contrast(a, b) {
   return Math.max(x, y) / Math.min(x, y);
 }
 
-// Where each surface heads as vibrancy goes up: [lightness, chroma, how far]
-// from the hue's most colourful point (Lc, Cc). The toolbar sits a little
-// lighter than the tab bar, the address bar a little darker (lighter in light
-// mode), and menus and the sidebar only go three quarters of the way.
-const VIBRANT_TARGETS = {
-  frame:         (Lc, Cc) => [Lc, Cc, 1],
-  frameInactive: (Lc, Cc) => [Lc - 0.03, Cc * 0.9, 1],
-  toolbar:       (Lc, Cc) => [Math.min(Lc + 0.07, 0.97), Cc * 0.85, 1],
-  field:         (Lc, Cc, dark) => dark ? [Math.max(Lc - 0.13, 0.2), Cc * 0.8, 1] : [Math.min(Lc + 0.16, 0.97), Cc * 0.6, 1],
-  popup:         (Lc, Cc, dark) => [dark ? Math.max(Lc - 0.05, 0.2) : Math.min(Lc + 0.1, 0.97), Cc * 0.7, 0.75],
-  sidebar:       (Lc, Cc) => [Lc, Cc, 0.75],
-  ntp:           (Lc, Cc) => [Lc, Cc, 1],
-  ntpCard:       (Lc, Cc) => [Math.min(Lc + 0.07, 0.97), Cc * 0.85, 1],
-};
+// The surfaces that each get their own text colour
+const TEXT_SURFACES = ["frame", "toolbar", "field", "popup", "sidebar", "ntp"];
 
-// The palette for one hue. k = colour strength of the preset; vib = the
-// vibrancy setting (-100..100, 0 = the normal look).
-function palette(h, k, dark, style = "helium", vib = 0) {
-  const spec = paletteSpec(dark, style);
-  const kk = vib < 0 ? k * (1 + vib / 100) : k;
-  const t = vib > 0 ? vib / 100 : 0;
-  const [Lc, Cc] = cusp(h);
+// The palette for one hue. k = colour strength of the preset (0 = grey).
+function palette(h, k, dark, style = "helium") {
   const p = {};
-  for (const [key, v] of Object.entries(spec)) {
-    if (!Array.isArray(v)) { p[key] = v; continue; }
-    let [L, C] = v;
-    C *= kk;
-    const target = VIBRANT_TARGETS[key];
-    if (t > 0 && target) {
-      const [tl, tc, w] = target(Lc, Cc, dark);
-      L = lerp(L, tl, t * w);
-      C = lerp(C, tc, t * w);
-    }
-    p[key] = oklch(L, C, h);
+  for (const [key, v] of Object.entries(paletteSpec(dark, style))) {
+    p[key] = Array.isArray(v) ? oklch(v[0], v[1] * k, h) : v;
   }
-  for (const s of ["frame", "toolbar", "field", "popup", "sidebar", "ntp"]) {
-    p[s + "Text"] = p.text;
-  }
-  if (t > 0) {
-    // Text on each surface: near-white or near-black, whichever reads better
-    const light = oklch(0.97, 0.01 * kk, h), deep = oklch(0.2, 0.03 * kk, h);
-    const pick = bg => (contrast(bg, light) >= contrast(bg, deep) ? light : deep);
-    for (const s of ["frame", "toolbar", "field", "popup", "sidebar", "ntp"]) {
-      p[s + "Text"] = pick(p[s]);
-    }
-    p.text = p.sidebarText;
-    p.textDim = mixHex(p.sidebarText, p.sidebar, 0.22);
-    p.popupBorder = mixHex(p.popup, p.popupText, 0.2);
-    p.popupHover = mixHex(p.popup, p.popupText, 0.12);
-    p.fieldBorder = mixHex(p.field, p.fieldText, 0.2);
-    p.separator = mixHex(p.frame, p.frameText, 0.3);
-    p.sidebarBorder = mixHex(p.sidebar, "#000000", 0.2);
-    // Past a third of the way the accent becomes the toolbar's text colour,
-    // so it still stands out on bright surfaces
-    if (t > 0.35) {
-      p.accent = p.toolbarText;
-      p.accentText = p.toolbarText === light ? deep : light;
-    }
-    const darkText = p.toolbarText === deep;
-    p.hover = darkText ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.12)";
-    p.active = darkText ? "rgba(0, 0, 0, 0.15)" : "rgba(255, 255, 255, 0.2)";
-  }
+  for (const s of TEXT_SURFACES) p[s + "Text"] = p.text;
   p.dark = dark;
   return p;
 }
@@ -324,10 +281,7 @@ function palette(h, k, dark, style = "helium", vib = 0) {
 // ── Custom colour: one exact colour becomes the tab bar; everything else
 // is worked out from it, and it decides light or dark by itself ──
 function hexToOklch(hex) {
-  const v = rgbOf(hex).map(c => {
-    c /= 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
+  const v = linearRgb(hex);
   const l = Math.cbrt(0.4122214708 * v[0] + 0.5363325363 * v[1] + 0.0514459929 * v[2]);
   const m = Math.cbrt(0.2119034982 * v[0] + 0.6806995451 * v[1] + 0.1073969566 * v[2]);
   const s = Math.cbrt(0.0883024619 * v[0] + 0.2817188376 * v[1] + 0.6299787005 * v[2]);
@@ -355,7 +309,7 @@ const CHROME_FLOOR_DROP = 0.04;
 function paletteFromColor(hex, style = "helium") {
   hex = hex.toLowerCase();
   const [L, C, h] = hexToOklch(hex);
-  const dark = luminance(hex) < 0.18;
+  const dark = isDarkColor(hex);
   const p = {
     frame: hex,
     frameInactive: oklch(dark ? Math.max(L - 0.02, 0) : Math.min(L + 0.02, 1), C * 0.9, h),
@@ -385,9 +339,7 @@ function paletteFromColor(hex, style = "helium") {
   p.ntpCard = p.toolbar;
   const light = "#fafafa", deep = oklch(0.2, Math.min(C, 0.03), h);
   const pick = bg => (contrast(bg, light) >= contrast(bg, deep) ? light : deep);
-  for (const s of ["frame", "toolbar", "field", "popup", "sidebar", "ntp"]) {
-    p[s + "Text"] = pick(p[s]);
-  }
+  for (const s of TEXT_SURFACES) p[s + "Text"] = pick(p[s]);
   p.text = p.sidebarText;
   p.textDim = mixHex(p.sidebarText, p.sidebar, 0.22);
   // Accent (focus ring, selected text, highlights): as colourful as your
@@ -446,17 +398,21 @@ function gradientFor(settings, dark, style = "helium") {
   // Not in chrome mode (Chrome's themes are flat), and not with a custom
   // colour (that's one exact colour)
   if (!settings.gradient || settings.customColor || style === "chrome") return null;
+  return gradientColors(settings, dark);
+}
+// The gradient for the settings' hue and second hue, whether or not it's
+// switched on (the sidebar's preview shows it either way)
+function gradientColors(settings, dark) {
   const { h, k } = hueOf(settings);
   const L = dark ? 0.30 : 0.89;
   const fullC = dark ? 0.075 : 0.055;
   const c1 = oklch(L, fullC * k, h);
   const c2 = oklch(L, fullC, settings.hue2);
   const pos = GRAD_POSITIONS[settings.gradPos] || GRAD_POSITIONS["top-left"];
-  if (settings.gradType === "linear" && pos.to) {
-    return { css: `linear-gradient(${pos.to}, ${c1}, ${c2})`, fn: "linear-gradient", args: `${pos.to}, ${c1}, ${c2}` };
-  }
-  const args = `farthest-corner at ${pos.at}, ${c1}, ${c2}`;
-  return { css: `radial-gradient(${args})`, fn: "radial-gradient", args };
+  const linear = settings.gradType === "linear" && pos.to;
+  const fn = linear ? "linear-gradient" : "radial-gradient";
+  const args = linear ? `${pos.to}, ${c1}, ${c2}` : `farthest-corner at ${pos.at}, ${c1}, ${c2}`;
+  return { css: `${fn}(${args})`, fn, args };
 }
 
 // ── The Firefox theme built from a palette ──

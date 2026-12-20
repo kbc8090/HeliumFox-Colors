@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "HeliumFox Colors",
-  "version": "1.20",
+  "version": "1.21",
   "description": "Pick a colour or a preset, and Firefox gets a matching theme for the tab bar, toolbars, menus, sidebar and new tab page.",
   "permissions": [
     "theme",

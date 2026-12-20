@@ -4,7 +4,6 @@
 "use strict";
 
 const root = document.documentElement;
-const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 const swatchBox = document.querySelector(".swatches");
 const customBox = document.querySelector(".custom");
 const hueInput = document.getElementById("hue");
@@ -25,22 +24,15 @@ const gradPreview = document.querySelector(".grad-preview");
 const gradientCard = document.getElementById("gradient-card");
 const customNote = document.querySelector(".custom-note");
 let settings = { ...DEFAULT_SETTINGS };
-let style = chromeModeOn() ? "chrome" : "helium";
+let style = currentStyle();
 const HUE_TRACK_CHROMA = 0.21;
 
 const CHECK = document.getElementById("check-icon").content;
 const DROPPER = document.getElementById("dropper-icon").content;
 
-function isDark() {
-  if (settings.customColor && isHex(settings.customHex)) return luminance(settings.customHex) < 0.18;
-  if (settings.mode === "dark") return true;
-  if (settings.mode === "light") return false;
-  return darkQuery.matches;
-}
-
 // The panel itself wears the chosen colours
-function paintPanel() {
-  const p = currentPalette(settings, isDark(), style);
+function paintPanel(dark) {
+  const p = currentPalette(settings, dark, style);
   root.style.setProperty("--bg", p.sidebar);
   root.style.setProperty("--card", p.toolbar);
   root.style.setProperty("--field", p.field);
@@ -50,23 +42,21 @@ function paintPanel() {
   root.style.setProperty("--accent-text", p.accentText);
   root.style.setProperty("--border", p.popupBorder);
   root.style.setProperty("--hover", p.hover);
-  root.style.colorScheme = isDark() ? "dark" : "light";
+  root.style.colorScheme = dark ? "dark" : "light";
 }
 
-function swatchColors(h, k) {
-  const p = palette(h, k, isDark(), style);
+function swatchColors(h, k, dark) {
+  const p = palette(h, k, dark, style);
   // Top: the tab bar in light mode, the toolbar in dark (the more coloured one)
   const top = p.dark ? p.toolbar : p.frame;
   const right = p.dark ? p.frame : p.toolbar;
   return `--top:${top};--left:${p.accent};--right:${right}`;
 }
 
-// The swatch buttons are made once. After that render() only recolours
-// them: rebuilding them on every change threw away keyboard focus
+// The swatch buttons are made once, at load. After that render() only
+// recolours them: rebuilding them on every change threw away keyboard focus
 function buildSwatches() {
-  const items = PRESETS.map(p => ({ id: p.id, name: p.name }));
-  items.push({ id: "custom", name: "Custom colour" });
-  for (const item of items) {
+  for (const item of [...PRESETS, { id: "custom", name: "Custom colour" }]) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "swatch" + (item.id === "custom" ? " is-custom" : "");
@@ -85,23 +75,21 @@ function buildSwatches() {
     swatchBox.append(b);
   }
 }
-function renderSwatches() {
-  if (!swatchBox.children.length) buildSwatches();
+function renderSwatches(dark) {
   for (const b of swatchBox.children) {
     const p = PRESETS.find(x => x.id === b.dataset.id);
     // The custom swatch shows the custom hue at full strength
-    b.setAttribute("style", p ? swatchColors(p.h, p.k) : swatchColors(settings.hue, 1));
+    b.setAttribute("style", p ? swatchColors(p.h, p.k, dark) : swatchColors(settings.hue, 1, dark));
+    b.setAttribute("aria-checked", String(b.dataset.id === settings.preset));
   }
 }
 
 function render() {
-  paintPanel();
-  renderSwatches();
+  const dark = isDarkFor(settings);
+  paintPanel(dark);
+  renderSwatches(dark);
   for (const b of document.querySelectorAll("[data-mode]")) {
     b.setAttribute("aria-checked", String(b.dataset.mode === settings.mode));
-  }
-  for (const b of swatchBox.querySelectorAll(".swatch")) {
-    b.setAttribute("aria-checked", String(b.dataset.id === settings.preset));
   }
   customBox.hidden = settings.preset !== "custom";
   hueInput.value = settings.hue;
@@ -112,18 +100,10 @@ function render() {
   renderPicker();
   enabledInput.checked = settings.enabled;
   root.toggleAttribute("disabled-colors", !settings.enabled);
-  // Hue track: every hue at an even lightness, as colourful as each allows
-  // up to HUE_TRACK_CHROMA (between the old muted track and a full rainbow)
-  const stops = [];
-  for (let h = 0; h <= 360; h += 15) stops.push(oklch(0.72, HUE_TRACK_CHROMA, h));
-  const track = `linear-gradient(to right, ${stops.join(", ")})`;
-  hueInput.style.setProperty("--track", track);
-  hue2Input.style.setProperty("--track", track);
 
-  // Gradient controls (switched off and hidden in chrome mode)
+  // Gradient controls: the whole card is hidden in chrome mode; with a
+  // custom colour it's greyed out with a note
   const chrome = style === "chrome";
-  // (in chrome mode the whole section is hidden; with a custom colour it's
-  // greyed out with a note)
   const locked = chrome || settings.customColor;
   gradientCard.hidden = chrome;
   gradientInput.disabled = locked;
@@ -131,8 +111,7 @@ function render() {
   customNote.hidden = !settings.customColor;
   gradientBox.hidden = !settings.gradient || locked;
   hue2Input.value = settings.hue2;
-  const g = gradientFor({ ...settings, gradient: true, customColor: false }, isDark(), "helium");
-  gradPreview.style.background = g.css;
+  gradPreview.style.background = gradientColors(settings, dark).css;
   for (const b of document.querySelectorAll("[data-gradtype]")) {
     b.setAttribute("aria-checked", String(b.dataset.gradtype === settings.gradType));
   }
@@ -149,33 +128,38 @@ function update(changes, { throttle = false } = {}) {
   Object.assign(settings, changes);
   Object.assign(pending, changes);
   render();
-  if (throttle && saveTimer) return Promise.resolve();
+  if (throttle && saveTimer) return;
   const flush = () => {
     saveTimer = null;
     const toSave = pending;
     pending = {};
-    return Object.keys(toSave).length ? browser.storage.local.set(toSave) : Promise.resolve();
+    if (Object.keys(toSave).length) browser.storage.local.set(toSave);
   };
   if (throttle) {
     saveTimer = setTimeout(flush, 60);
-    return Promise.resolve();
+  } else {
+    clearTimeout(saveTimer);
+    flush();
   }
-  clearTimeout(saveTimer);
-  return flush();
+}
+
+// A hue slider: saved while dragging (throttled), and once more on release
+function bindSlider(input, key) {
+  input.addEventListener("input", () => update({ [key]: Number(input.value) }, { throttle: true }));
+  input.addEventListener("change", () => update({ [key]: Number(input.value) }));
 }
 
 for (const b of document.querySelectorAll("[data-mode]")) {
   b.addEventListener("click", () => update({ mode: b.dataset.mode, customColor: false }));
 }
-hueInput.addEventListener("input", () => update({ hue: Number(hueInput.value) }, { throttle: true }));
-hueInput.addEventListener("change", () => update({ hue: Number(hueInput.value) }));
+bindSlider(hueInput, "hue");
 // ── Custom colour picker (hue, saturation and brightness, like most apps) ──
 function hsvToHex(h, sat, v) {
   const f = n => {
     const k = (n + h / 60) % 6;
     return v - v * sat * Math.max(0, Math.min(k, 4 - k, 1));
   };
-  return "#" + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+  return rgbToHex([f(5), f(3), f(1)].map(x => Math.round(x * 255)));
 }
 function hexToHsv(hex) {
   const [r, g, b] = rgbOf(hex).map(v => v / 255);
@@ -197,7 +181,7 @@ function syncHsvFromHex() {
   const [h, sat, v] = hexToHsv(settings.customHex);
   hsv = [sat > 0 && v > 0 ? h : hsv[0], sat, v];
 }
-function renderPicker(keepHexText = false) {
+function renderPicker() {
   syncHsvFromHex();
   const [h, sat, v] = hsv;
   sq.style.setProperty("--sq-hue", hsvToHex(h, 1, 1));
@@ -206,7 +190,8 @@ function renderPicker(keepHexText = false) {
   hueKnob.style.left = `${(h / 360) * 100}%`;
   hueKnob.style.background = hsvToHex(h, 1, 1);
   hexPreview.style.background = settings.customHex;
-  if (!keepHexText && document.activeElement !== hexInput) {
+  // Not while you're typing in the hex box (that would overwrite your text)
+  if (document.activeElement !== hexInput) {
     hexInput.value = settings.customHex.toUpperCase();
   }
 }
@@ -257,16 +242,17 @@ hueBar.addEventListener("keydown", e => {
   e.preventDefault();
   setHsv([(hsv[0] + d + 360) % 360, hsv[1], hsv[2]]);
 });
+// "#0b1a3a" from "0B1A3A" or "#0b1a3a", or null if it isn't a colour
 function hexFromText(text) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(text.trim());
-  return m ? "#" + m[1].toLowerCase() : null;
+  const t = text.trim().toLowerCase();
+  const hex = t.startsWith("#") ? t : "#" + t;
+  return isHex(hex) ? hex : null;
 }
 hexInput.addEventListener("input", () => {
   const hex = hexFromText(hexInput.value);
   if (hex) {
     hexError.textContent = "";
     update({ customHex: hex });
-    renderPicker(true);
   }
 });
 hexInput.addEventListener("change", () => {
@@ -279,44 +265,11 @@ hexInput.addEventListener("change", () => {
   update({ customHex: hex });
 });
 customColorInput.addEventListener("change", () => update({ customColor: customColorInput.checked }));
-enabledInput.addEventListener("change", async () => {
-  if (enabledInput.checked) {
-    update({ enabled: true });
-    return;
-  }
-  // Turning our colours off. Firefox's theme.reset() always goes back to
-  // the default theme, even when another one is selected in Add-ons (it
-  // stays selected there, just not shown). So note the selected theme
-  // first, reset, then switch that theme off and on again to bring it back.
-  // Each step waits, so a quick click back on can land in between: check
-  // after every wait and stop if the switch is on again.
-  const switchedBackOn = () => enabledInput.checked;
-  let selected = null;
-  try {
-    const all = await browser.management.getAll();
-    selected = all.find(a => a.type === "theme" && a.enabled && a.id !== browser.runtime.id)?.id;
-  } catch (e) {
-    // No add-on list: Firefox's default theme it is
-  }
-  if (switchedBackOn()) return;
-  // Saved before the reset, so the background script has stopped applying
-  // our colours by the time they're removed
-  await update({ enabled: false });
-  if (switchedBackOn()) return;
-  await browser.theme.reset();
-  if (switchedBackOn()) return;
-  if (selected && selected !== "default-theme@mozilla.org") {
-    try {
-      await browser.management.setEnabled(selected, false);
-      await browser.management.setEnabled(selected, true);
-    } catch (e) {
-      console.warn("HeliumFox Colors: couldn't bring back your theme", e);
-    }
-  }
-});
+// Switching off is saved like any other setting; the background script
+// then removes the colours and brings back your own theme
+enabledInput.addEventListener("change", () => update({ enabled: enabledInput.checked }));
 gradientInput.addEventListener("change", () => update({ gradient: gradientInput.checked }));
-hue2Input.addEventListener("input", () => update({ hue2: Number(hue2Input.value) }, { throttle: true }));
-hue2Input.addEventListener("change", () => update({ hue2: Number(hue2Input.value) }));
+bindSlider(hue2Input, "hue2");
 for (const b of document.querySelectorAll("[data-gradtype]")) {
   b.addEventListener("click", () => {
     const changes = { gradType: b.dataset.gradtype };
@@ -330,7 +283,7 @@ for (const b of document.querySelectorAll("[data-pos]")) {
 }
 darkQuery.addEventListener("change", render);
 setInterval(() => {
-  const now = chromeModeOn() ? "chrome" : "helium";
+  const now = currentStyle();
   if (now !== style) {
     style = now;
     render();
@@ -346,7 +299,18 @@ browser.storage.onChanged.addListener((changes, area) => {
   render();
 });
 
-browser.storage.local.get().then(stored => {
-  settings = { ...DEFAULT_SETTINGS, ...stored };
+// Hue tracks: every hue at an even lightness, as colourful as each allows
+// up to HUE_TRACK_CHROMA (between the old muted track and a full rainbow).
+// The same for every setting, so worked out once.
+{
+  const stops = [];
+  for (let h = 0; h <= 360; h += 15) stops.push(oklch(0.72, HUE_TRACK_CHROMA, h));
+  const track = `linear-gradient(to right, ${stops.join(", ")})`;
+  hueInput.style.setProperty("--track", track);
+  hue2Input.style.setProperty("--track", track);
+}
+buildSwatches();
+readSettings().then(stored => {
+  settings = stored;
   render();
 });

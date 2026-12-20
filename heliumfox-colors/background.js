@@ -1,77 +1,105 @@
 // HeliumFox Colors: applies the chosen colours as Firefox's theme, at startup
-// and whenever they change.
+// and whenever they change, and brings back your own theme when they're
+// switched off.
 
 "use strict";
 
-// Light or dark. In Device mode the theme is applied with color_scheme
-// "system", which makes this follow Windows' own setting.
-const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+const STYLE_NAMES = { helium: "HeliumFox Colors", chrome: "ChromeFox Colors" };
 let settings = { ...DEFAULT_SETTINGS };
 let style = "helium"; // or "chrome" while userChrome's chrome mode is on
 
-async function loadSettings() {
-  settings = { ...DEFAULT_SETTINGS, ...(await browser.storage.local.get()) };
-}
-
-function wantsDark() {
-  if (settings.mode === "dark") return true;
-  if (settings.mode === "light") return false;
-  return darkQuery.matches;
-}
-
-// One apply at a time, in order, each reading the latest settings. So an
-// older apply can't land after a newer one, or after colours were switched
-// off (each one checks settings.enabled when its turn comes).
+// Every theme change goes through this queue: one at a time, in order, each
+// reading the latest settings when its turn comes. So an older change can't
+// land after a newer one, or after the colours were switched off.
 let applying = Promise.resolve();
-function apply() {
-  applying = applying.then(applyNow, applyNow);
+function queue(job) {
+  applying = applying.then(job, job);
   return applying;
+}
+// An apply that's still waiting its turn will read the latest settings
+// anyway, so a second one queued behind it would only repeat it
+let applyWaiting = false;
+function apply() {
+  if (applyWaiting) return applying;
+  applyWaiting = true;
+  return queue(() => {
+    applyWaiting = false;
+    return applyNow();
+  });
 }
 
 async function applyNow() {
-  // Off: nothing to do here. The sidebar's switch removes our colours and
-  // brings back your selected theme (theme.reset() alone would go to
-  // Firefox's default theme, and calling it at startup would too)
+  // Off: nothing to do (theme.reset() at startup would replace your own
+  // theme with Firefox's default one)
   if (!settings.enabled) return;
-  let dark = wantsDark();
+  const dark = isDarkFor(settings);
+  // Device mode follows the system through color_scheme "system". A custom
+  // colour is light or dark by itself.
+  const scheme = settings.mode === "device" && !settings.customColor ? "system" : dark ? "dark" : "light";
   const p = currentPalette(settings, dark, style);
-  let scheme = settings.mode === "device" ? "system" : dark ? "dark" : "light";
-  if (settings.customColor) {
-    // A custom colour is light or dark by itself
-    dark = p.dark;
-    scheme = dark ? "dark" : "light";
-  }
   await browser.theme.update(buildTheme(p, scheme, gradientFor(settings, dark, style)));
 }
 
+// Colours switched off. Firefox's theme.reset() always goes back to the
+// default theme, even when another one is selected in Add-ons (it stays
+// selected there, just not shown). So note the selected theme first, reset,
+// then switch that theme off and on again to bring it back. If the colours
+// are switched back on part way, stop: the apply queued after this puts
+// them back.
+async function restoreTheme() {
+  let selected = null;
+  try {
+    const all = await browser.management.getAll();
+    selected = all.find(a => a.type === "theme" && a.enabled && a.id !== browser.runtime.id)?.id;
+  } catch (e) {
+    // No add-on list: Firefox's default theme it is
+  }
+  if (settings.enabled) return;
+  await browser.theme.reset();
+  if (settings.enabled || !selected || selected === "default-theme@mozilla.org") return;
+  try {
+    await browser.management.setEnabled(selected, false);
+    await browser.management.setEnabled(selected, true);
+  } catch (e) {
+    console.warn("HeliumFox Colors: couldn't bring back your theme", e);
+  }
+}
+
 // Chrome mode on or off: Chrome's paler colours and the ChromeFox name
-async function checkStyle() {
-  const now = chromeModeOn() ? "chrome" : "helium";
-  if (now === style) return;
+function setStyle(now) {
   style = now;
-  browser.sidebarAction.setTitle({ title: STYLE_NAMES[style] });
-  browser.browserAction.setTitle({ title: STYLE_NAMES[style] });
-  await apply();
+  for (const action of [browser.sidebarAction, browser.browserAction]) {
+    action.setTitle({ title: STYLE_NAMES[style] });
+  }
 }
 
 async function start() {
-  await loadSettings();
-  style = chromeModeOn() ? "chrome" : "helium";
-  browser.sidebarAction.setTitle({ title: STYLE_NAMES[style] });
-  browser.browserAction.setTitle({ title: STYLE_NAMES[style] });
+  settings = await readSettings();
+  setStyle(currentStyle());
   await apply();
   // An extension isn't told when an about:config pref changes, so look
   // every 2 seconds (a cheap style check)
-  setInterval(checkStyle, 2000);
+  setInterval(() => {
+    const now = currentStyle();
+    if (now === style) return;
+    setStyle(now);
+    apply();
+  }, 2000);
 }
 
-browser.storage.onChanged.addListener(async (changes, area) => {
+// The change carries the new values, so there's no need to read storage
+// again. A removed key goes back to its default.
+browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  await loadSettings();
-  await apply();
+  for (const [key, { newValue }] of Object.entries(changes)) {
+    settings[key] = newValue === undefined ? DEFAULT_SETTINGS[key] : newValue;
+  }
+  const off = changes.enabled && changes.enabled.newValue === false && changes.enabled.oldValue !== false;
+  if (off) queue(restoreTheme);
+  else apply();
 });
 
-// Device mode: Windows switched between light and dark
+// Device mode: the system switched between light and dark
 darkQuery.addEventListener("change", () => {
   if (settings.mode === "device") apply();
 });
