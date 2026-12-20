@@ -439,16 +439,18 @@ function currentPalette(settings, dark, style) {
 }
 
 // ── Gradient: two hues at the tab bar's lightness, a bit more colourful
-// than the flat tab bar so the blend shows ──
+// than the flat tab bar so the blend shows. The first colour keeps the
+// preset's strength; the second always gets full strength, so it still
+// shows with Grey (strength 0) and the muted presets ──
 function gradientFor(settings, dark, style = "helium") {
   // Not in chrome mode (Chrome's themes are flat), and not with a custom
   // colour (that's one exact colour)
   if (!settings.gradient || settings.customColor || style === "chrome") return null;
   const { h, k } = hueOf(settings);
   const L = dark ? 0.30 : 0.89;
-  const C = (dark ? 0.075 : 0.055) * k;
-  const c1 = oklch(L, C, h);
-  const c2 = oklch(L, C, settings.hue2);
+  const fullC = dark ? 0.075 : 0.055;
+  const c1 = oklch(L, fullC * k, h);
+  const c2 = oklch(L, fullC, settings.hue2);
   const pos = GRAD_POSITIONS[settings.gradPos] || GRAD_POSITIONS["top-left"];
   if (settings.gradType === "linear" && pos.to) {
     return { css: `linear-gradient(${pos.to}, ${c1}, ${c2})`, fn: "linear-gradient", args: `${pos.to}, ${c1}, ${c2}` };

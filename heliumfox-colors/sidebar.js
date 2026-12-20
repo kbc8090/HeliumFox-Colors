@@ -61,10 +61,11 @@ function swatchColors(h, k) {
   return `--top:${top};--left:${p.accent};--right:${right}`;
 }
 
-function renderSwatches() {
-  const items = PRESETS.map(p => ({ id: p.id, name: p.name, h: p.h, k: p.k }));
-  items.push({ id: "custom", name: "Custom colour", h: settings.hue, k: 1 });
-  swatchBox.replaceChildren();
+// The swatch buttons are made once. After that render() only recolours
+// them: rebuilding them on every change threw away keyboard focus
+function buildSwatches() {
+  const items = PRESETS.map(p => ({ id: p.id, name: p.name }));
+  items.push({ id: "custom", name: "Custom colour" });
   for (const item of items) {
     const b = document.createElement("button");
     b.type = "button";
@@ -73,7 +74,6 @@ function renderSwatches() {
     b.setAttribute("aria-label", item.name);
     b.title = item.name;
     b.dataset.id = item.id;
-    b.setAttribute("style", swatchColors(item.h, item.k));
     for (const part of ["top", "left", "right"]) {
       const span = document.createElement("span");
       span.className = part;
@@ -83,6 +83,14 @@ function renderSwatches() {
     b.append(CHECK.cloneNode(true));
     b.addEventListener("click", () => update({ preset: item.id, customColor: false }));
     swatchBox.append(b);
+  }
+}
+function renderSwatches() {
+  if (!swatchBox.children.length) buildSwatches();
+  for (const b of swatchBox.children) {
+    const p = PRESETS.find(x => x.id === b.dataset.id);
+    // The custom swatch shows the custom hue at full strength
+    b.setAttribute("style", p ? swatchColors(p.h, p.k) : swatchColors(settings.hue, 1));
   }
 }
 
@@ -141,19 +149,19 @@ function update(changes, { throttle = false } = {}) {
   Object.assign(settings, changes);
   Object.assign(pending, changes);
   render();
-  if (throttle && saveTimer) return;
+  if (throttle && saveTimer) return Promise.resolve();
   const flush = () => {
     saveTimer = null;
     const toSave = pending;
     pending = {};
-    if (Object.keys(toSave).length) browser.storage.local.set(toSave);
+    return Object.keys(toSave).length ? browser.storage.local.set(toSave) : Promise.resolve();
   };
   if (throttle) {
     saveTimer = setTimeout(flush, 60);
-  } else {
-    clearTimeout(saveTimer);
-    flush();
+    return Promise.resolve();
   }
+  clearTimeout(saveTimer);
+  return flush();
 }
 
 for (const b of document.querySelectorAll("[data-mode]")) {
@@ -207,14 +215,26 @@ function setHsv(next) {
   hexError.textContent = "";
   update({ customHex: hsvToHex(...hsv) }, { throttle: true });
 }
+// Left button only (a right-click opens the menu, which swallows the
+// release). A drag also ends if Firefox cancels the pointer or the capture
+// is lost, so the picker never follows the mouse with no button held.
 function dragOn(el, fn) {
   let on = false;
-  el.addEventListener("pointerdown", e => { on = true; el.setPointerCapture(e.pointerId); fn(e); });
-  el.addEventListener("pointermove", e => { if (on) fn(e); });
-  el.addEventListener("pointerup", () => {
+  const end = () => {
+    if (!on) return;
     on = false;
     update({ customHex: settings.customHex }); // final save
+  };
+  el.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    on = true;
+    el.setPointerCapture(e.pointerId);
+    fn(e);
   });
+  el.addEventListener("pointermove", e => { if (on) fn(e); });
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  el.addEventListener("lostpointercapture", end);
 }
 const clamp01 = x => Math.min(1, Math.max(0, x));
 dragOn(sq, e => {
@@ -268,6 +288,9 @@ enabledInput.addEventListener("change", async () => {
   // the default theme, even when another one is selected in Add-ons (it
   // stays selected there, just not shown). So note the selected theme
   // first, reset, then switch that theme off and on again to bring it back.
+  // Each step waits, so a quick click back on can land in between: check
+  // after every wait and stop if the switch is on again.
+  const switchedBackOn = () => enabledInput.checked;
   let selected = null;
   try {
     const all = await browser.management.getAll();
@@ -275,8 +298,13 @@ enabledInput.addEventListener("change", async () => {
   } catch (e) {
     // No add-on list: Firefox's default theme it is
   }
-  update({ enabled: false });
+  if (switchedBackOn()) return;
+  // Saved before the reset, so the background script has stopped applying
+  // our colours by the time they're removed
+  await update({ enabled: false });
+  if (switchedBackOn()) return;
   await browser.theme.reset();
+  if (switchedBackOn()) return;
   if (selected && selected !== "default-theme@mozilla.org") {
     try {
       await browser.management.setEnabled(selected, false);

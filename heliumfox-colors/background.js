@@ -19,7 +19,16 @@ function wantsDark() {
   return darkQuery.matches;
 }
 
-async function apply() {
+// One apply at a time, in order, each reading the latest settings. So an
+// older apply can't land after a newer one, or after colours were switched
+// off (each one checks settings.enabled when its turn comes).
+let applying = Promise.resolve();
+function apply() {
+  applying = applying.then(applyNow, applyNow);
+  return applying;
+}
+
+async function applyNow() {
   // Off: nothing to do here. The sidebar's switch removes our colours and
   // brings back your selected theme (theme.reset() alone would go to
   // Firefox's default theme, and calling it at startup would too)
