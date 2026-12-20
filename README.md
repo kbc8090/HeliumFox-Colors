@@ -5,8 +5,9 @@ way Helium and Chrome do. Pick a preset or any colour you like, and Firefox
 gets a matching theme for the tab bar, toolbars, address bar, menus, sidebar
 and new tab page. You can add a two-colour gradient too.
 
-| HeliumFox (dark, gradient on) | ChromeFox (dark, custom colour) |
+| HeliumFox | ChromeFox |
 |---|---|
+| <img src="docs/screenshots/heliumfox-firefox.png" width="420" alt="Firefox in the HeliumFox look: a dark blue gradient behind the tab bar and toolbars"> | <img src="docs/screenshots/chromefox-firefox.png" width="420" alt="Firefox in the ChromeFox look: a flat dark teal tab bar with Chrome-style tabs and a lighter toolbar"> |
 | <img src="docs/screenshots/heliumfox-sidebar.png" width="320" alt="The HeliumFox Colors sidebar in dark mode, with the Custom hue slider, Custom colour off and the Gradient card open"> | <img src="docs/screenshots/chromefox-sidebar.png" width="320" alt="The ChromeFox Colors sidebar in dark mode, with the Custom colour picker open on #08213A"> |
 
 ## Features
