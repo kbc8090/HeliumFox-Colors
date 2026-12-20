@@ -1,0 +1,9 @@
+# Packaged add-ons
+*.zip
+*.xpi
+web-ext-artifacts/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
