@@ -437,6 +437,17 @@ function buildTheme(p, colorScheme, gradient = null) {
   return theme;
 }
 
+// How light the open address bar and its dropdown are: 0 = the closed address
+// bar's colour, 1 = the toolbar's (about as light as in Chrome and Helium)
+const DROPDOWN_LIFT = 0.75;
+
+// Stays the closed address bar's colour where the toolbar isn't lighter (light
+// custom colours) or needs dark text (loud mid-tones)
+function dropdownColor(p) {
+  const lift = luminance(p.toolbar) > luminance(p.field) && p.toolbarText === p.fieldText;
+  return lift ? mixHex(p.field, p.toolbar, DROPDOWN_LIFT) : p.field;
+}
+
 function buildFlatTheme(p, colorScheme) {
   return {
     colors: {
@@ -461,7 +472,7 @@ function buildFlatTheme(p, colorScheme) {
       toolbar_field: p.field,
       toolbar_field_text: p.fieldText,
       toolbar_field_border: "transparent",
-      toolbar_field_focus: p.field,
+      toolbar_field_focus: dropdownColor(p),
       toolbar_field_text_focus: p.fieldText,
       toolbar_field_border_focus: p.accent,
       toolbar_field_highlight: p.accent,
