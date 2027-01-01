@@ -31,35 +31,38 @@ and new tab page. You can add a two-colour gradient too.
 
 You need Firefox 142 or newer.
 
-### Try it (any Firefox)
+### Install it
+
+The add-on is signed by Mozilla, so it works in normal Firefox and stays
+installed.
+
+1. Download
+   [`heliumfox-colors-1.22.xpi`](https://github.com/kbc8090/HeliumFox-Colors/raw/main/heliumfox-colors-1.22.xpi).
+   If Firefox offers to install it straight away, accept and you're done.
+2. In `about:addons`, click the gear, then **Install Add-on From File…**, and
+   choose the file.
+
+The sidebar opens by itself. After that, the add-on's toolbar button opens
+and closes it. You'll find the button in the Extensions menu (the puzzle
+piece), where you can pin it to the toolbar.
+
+It doesn't update by itself. For a newer version, install the new file the same
+way. Your colours are kept.
+
+### Run it from the source
+
+For trying out your own changes:
 
 1. Download this repository (**Code → Download ZIP**) and unzip it, or clone it.
 2. In Firefox, go to `about:debugging#/runtime/this-firefox`.
 3. Click **Load Temporary Add-on…** and choose
    `heliumfox-colors/manifest.json`.
 
-The sidebar opens by itself. After that, the add-on's toolbar button opens
-and closes it. You'll find the button in the Extensions menu (the puzzle
-piece), where you can pin it to the toolbar.
-
 Firefox removes a temporary add-on when it closes, so you'll need to load it
-again next time.
-
-### Keep it installed
-
-The add-on isn't signed by Mozilla yet, and the normal release of Firefox
-only installs signed add-ons for good. Your options:
-
-- **Firefox Developer Edition, Nightly or ESR:**
-  1. In `about:config`, set `xpinstall.signatures.required` to `false`.
-  2. Zip the *contents* of the `heliumfox-colors` folder, so `manifest.json`
-     is at the top of the zip, not inside a folder. Then rename the file
-     from `.zip` to `.xpi`.
-  3. In `about:addons`, click the gear, then **Install Add-on From File…**,
-     and choose the `.xpi` file.
-- **Normal Firefox:** sign it yourself as an unlisted add-on with
-  [`web-ext sign`](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/#web-ext-sign).
-  It's free, but you need an addons.mozilla.org account and API keys.
+again next time. To keep a changed version installed, sign it yourself as an
+unlisted add-on with
+[`web-ext sign`](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/#web-ext-sign),
+under an add-on ID of your own.
 
 ## ChromeFox mode (optional)
 
@@ -136,7 +139,8 @@ The add-on collects no data and makes no network requests.
 
 ## Project files
 
-All the add-on's files are in [`heliumfox-colors/`](heliumfox-colors):
+The signed add-on is `heliumfox-colors-1.22.xpi`. Its source is in
+[`heliumfox-colors/`](heliumfox-colors):
 
 | File | What it does |
 |---|---|
@@ -178,7 +182,8 @@ Make an installable zip in `web-ext-artifacts/`:
 npx web-ext build
 ```
 
-Bump `version` in `manifest.json` for each release.
+Bump `version` in `manifest.json` for each release, then replace the signed
+`.xpi` and its name in this README.
 
 ## Limits
 

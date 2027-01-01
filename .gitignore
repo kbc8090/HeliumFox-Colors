@@ -1,6 +1,8 @@
 # Packaged add-ons
 *.zip
 *.xpi
+# ...except the signed one people install
+!/heliumfox-colors-*.xpi
 web-ext-artifacts/
 
 # OS clutter
